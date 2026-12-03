@@ -104,10 +104,11 @@ final class DashboardScanner {
 
     /// 连 10930，发 `0x70000010`，看是否收到 `0x70000011`。
     private func probePXC(ip: String, localIP: String, timeout: TimeInterval) -> Bool {
-        guard let socket = try? TailingSocket.connect(localIP: localIP, remoteIP: ip, port: 10930, timeout: timeout) else {
+        guard let socket = try? TailingSocket.create() else { return false }
+        defer { socket.close() }
+        guard (try? socket.connect(localIP: localIP, remoteIP: ip, port: 10930, timeout: timeout)) != nil else {
             return false
         }
-        defer { socket.close() }
         guard let frame = try? TailingProtocol.control(0x70000010) else { return false }
         guard (try? socket.write(frame, timeout: 0.6)) != nil else { return false }
         // 控制帧头 16 字节：command(4) size(4) xor(4) identifier(4)，小端。
@@ -119,8 +120,9 @@ final class DashboardScanner {
 
     private func canConnect(ip: String, port: UInt16, localIP: String, timeout: TimeInterval) -> Bool {
         do {
-            let socket = try TailingSocket.connect(localIP: localIP, remoteIP: ip, port: port, timeout: timeout)
-            socket.close()
+            let socket = try TailingSocket.create()
+            defer { socket.close() }
+            try socket.connect(localIP: localIP, remoteIP: ip, port: port, timeout: timeout)
             return true
         } catch {
             return false
