@@ -78,9 +78,10 @@ final class MediaTiming {
     private var timer: DispatchSourceTimer?
     private var pending: Data?
     private var offset: Double = 0
-    private let origin = Date().timeIntervalSince1970 + 2_208_988_800
-    private let monotonic = ProcessInfo.processInfo.systemUptime
-    private func now() -> Double { origin + ProcessInfo.processInfo.systemUptime - monotonic + offset }
+    private var hasClockMapping = false
+    private var lastRoundTrip: Double?
+    var onLog: ((String) -> Void)?
+    private func now() -> Double { 2_208_988_800.0 + ProcessInfo.processInfo.systemUptime + offset }
     func timestamp() -> UInt64 { Self.encode(now()).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) } }
     private static func encode(_ time: Double) -> Data {
         let seconds = UInt64(time.rounded(.down)), fraction = UInt64((time - time.rounded(.down)) * 4_294_967_296)
@@ -121,7 +122,26 @@ final class MediaTiming {
             } else if bytes[1] == 211, let pending = self.pending, message.subdata(in: 8..<16) == pending {
                 let t1 = Self.decode(pending), t2 = Self.decode(message.subdata(in: 16..<24)), t3 = Self.decode(message.suffix(8)), t4 = self.now()
                 let rtt = (t4 - t1) - (t3 - t2)
-                if rtt >= 0, rtt < 1 { self.offset += ((t2 - t1) + (t3 - t4)) / 2 }
+                let sampleOffset = ((t2 - t1) + (t3 - t4)) / 2
+                if rtt >= 0, rtt < 1, sampleOffset.isFinite {
+                    self.lastRoundTrip = rtt
+                    if !self.hasClockMapping {
+                        let localUnix = Date().timeIntervalSince1970
+                        let localUptime = ProcessInfo.processInfo.systemUptime
+                        let peerMidpoint = (t2 + t3) / 2
+                        let peerUptime = peerMidpoint - 2_208_988_800
+                        let uptimeDelta = peerUptime - localUptime
+                        let raw = message.map { String(format: "%02x", $0) }.joined()
+                        self.onLog?("时钟同步：首次原始时间戳 t1=\(String(format: "%.6f", t1))，t2=\(String(format: "%.6f", t2))，t3=\(String(format: "%.6f", t3))，t4=\(String(format: "%.6f", t4))；peerMid=\(String(format: "%.6f", peerMidpoint))，peerUptime=\(String(format: "%.3f", peerUptime))s，localUptime=\(String(format: "%.3f", localUptime))s，uptimeDelta=\(String(format: "%.3f", uptimeDelta))s，localUnix=\(String(format: "%.3f", localUnix))，raw=\(raw)")
+                        self.offset += sampleOffset
+                        self.hasClockMapping = true
+                        self.onLog?("时钟同步：已建立对端时钟映射，初始偏移=\(String(format: "%.3fms", sampleOffset * 1000))，RTT=\(String(format: "%.1fms", rtt * 1000))")
+                    } else if abs(sampleOffset) <= 5 {
+                        self.offset += sampleOffset
+                    } else if self.lastRoundTrip != nil {
+                        self.onLog?("时钟同步：忽略映射后的异常偏移 sample=\(String(format: "%.3fms", sampleOffset * 1000))，RTT=\(String(format: "%.1fms", rtt * 1000))")
+                    }
+                }
                 self.pending = nil
             }
         }
