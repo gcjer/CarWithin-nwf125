@@ -19,7 +19,8 @@ final class CarPlayMediaSession {
     private var eventCipher: ControlCipher?
     private var eventParser = RTSPParser(allowResponses: true)
     private var screen: ScreenStream?
-    private var cseq = 0
+    // Event-channel CSeq starts at zero and is independent of RTSP control CSeq.
+    private var cseq = -1
     private var videoPackets = 0
     private var videoBytes = 0
     var onLog: ((String) -> Void)?
@@ -124,6 +125,7 @@ final class CarPlayMediaSession {
     private func acceptEvent(_ connection: MediaTCPConnection) {
         guard event == nil else { connection.stop(); return }
         event = connection
+        cseq = -1
         eventCipher = ControlCipher(readKey: PairVerify.derive(secret, salt: "Events-Salt", info: "Events-Read-Encryption-Key"),
             writeKey: PairVerify.derive(secret, salt: "Events-Salt", info: "Events-Write-Encryption-Key"))
         onLog?(CWL("加密事件通道已连接"))
@@ -132,7 +134,11 @@ final class CarPlayMediaSession {
             for request in try self.eventParser.append(cipher.receive(bytes)) {
                 if request.method.hasPrefix("RTSP/") || request.method.hasPrefix("HTTP/") {
                     // Answer to one of our commands; only failures are worth a log line.
-                    if request.target != "200" { self.onLog?(CWL("iPhone 拒绝了事件命令（状态 {1}，CSeq {2}）", [String(describing: request.target), String(describing: request.headers["cseq"] ?? "?")])) }
+                    if request.target != "200" {
+                        self.onLog?(CWL("事件通道收到响应：协议 {1}，状态 {2}，CSeq {3}，头字段 {4}",
+                            [request.method, request.target, request.headers["cseq"] ?? "缺失",
+                             request.headers.keys.sorted().joined(separator: ",")]))
+                    }
                     continue
                 }
                 try connection.send(cipher.encrypt(RTSPResponse().encoded(for: request)))
@@ -183,8 +189,10 @@ final class CarPlayMediaSession {
         do {
             let body = try PropertyListSerialization.data(fromPropertyList: command, format: .binary, options: 0)
             cseq += 1
-            let header = "POST /command RTSP/1.0\r\nContent-Type: application/x-apple-binary-plist\r\nContent-Length: \(body.count)\r\nCSeq: \(cseq)\r\n\r\n"
+            let header = "POST /command RTSP/1.0\r\nX-Apple-ProtocolVersion: 1\r\nContent-Type: application/x-apple-binary-plist\r\nContent-Length: \(body.count)\r\nCSeq: \(cseq)\r\nUser-Agent: AirPlay/690.7.1\r\n\r\n"
             try event.send(eventCipher.encrypt(Data(header.utf8) + body))
+            let commandType = command["type"] as? String ?? label
+            onLog?(CWL("事件命令已发送：{1}，CSeq={2}", [commandType, String(cseq)]))
             return true
         } catch { onLog?(CWL("{1}写入失败：{2}", [String(describing: label), String(describing: error)])); event.stop(); return false }
     }
