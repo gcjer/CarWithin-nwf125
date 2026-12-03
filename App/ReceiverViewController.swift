@@ -3745,6 +3745,7 @@ extension ReceiverViewController {
             String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
         }
         return SettingsSection(CWL("诊断信息"), [
+            .page(CWL("扫描车机"), icon: ("antenna.radiowaves.left.and.right", .systemIndigo)) { ScannerViewController() },
             .page(CWL("日志"), icon: ("doc.text.fill", .systemGray)) { [unowned self] in self.logPage() },
             .info(CWL("浏览器页面"), BrowserReceiverPage.version),
             .info(CWL("设备"), "\(model) · iOS \(UIDevice.current.systemVersion)"),
