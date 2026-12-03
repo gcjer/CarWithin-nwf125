@@ -3,20 +3,19 @@ import Foundation
 /// 局域网车机扫描器。
 ///
 /// 有些车机的 IP 不是网关地址（例如手机是 192.168.1.2，车机可能是 .1、.3 或别的），
-/// 靠推断猜不到。这里直接对 /24 网段做并发 TCP 探测，找出开着 PXC 端口的设备。
-///
-/// 只做 TCP 连接检测，不发应用层数据，避免影响车机状态。
+/// 靠网关推断猜不到。这里对 /24 网段做并发 TCP 探测，并对 10930 端口发 PXC 探针，
+/// 只有回了 `0x70000011` 的设备才判定为车机，避免把路由器之类误报进来。
 final class DashboardScanner {
 
     /// 一台被发现的设备。
     struct Hit: Equatable {
         let ip: String
-        /// 开放的端口，从 10930 到 10920 降序排列。
+        /// 开放的端口，按 10930 → 10920 顺序。
         let ports: [UInt16]
+        /// 10930 上回应了 PXC 探针（`0x70000010` → `0x70000011`）。
+        let pxcConfirmed: Bool
 
         var summary: String { ports.map(String.init).joined(separator: " / ") }
-        /// 有 10930 说明它响应 PXC 探针，基本可确认是车机。
-        var looksLikeDashboard: Bool { ports.contains(10930) }
     }
 
     private let lock = NSLock()
@@ -33,13 +32,12 @@ final class DashboardScanner {
     /// 扫描一个 /24 网段。
     /// - Parameters:
     ///   - prefix: 前三段，例如 "192.168.1"
-    ///   - localIP: 本机地址，用于绑定源地址（车机可能只接受同网段连接）
-    ///   - ports: 要探测的端口，默认 PXC 常用端口
+    ///   - localIP: 本机地址，用于绑定源地址
+    ///   - progress: (已完成, 总数)
     func scan(prefix: String,
               localIP: String,
-              ports: [UInt16] = [10930, 10922, 10921, 10920],
-              concurrency: Int = 48,
-              timeout: TimeInterval = 0.35,
+              concurrency: Int = 40,
+              connectTimeout: TimeInterval = 0.35,
               progress: @escaping (Int, Int) -> Void,
               hit: @escaping (Hit) -> Void,
               completion: @escaping ([Hit]) -> Void) {
@@ -65,16 +63,25 @@ final class DashboardScanner {
 
                     let ip = "\(prefix).\(host)"
                     var open: [UInt16] = []
-                    // 逐个端口探测；10930 连通就基本能确认是车机，后面的端口仅作补充信息。
-                    for port in ports {
-                        if self.canConnect(ip: ip, port: port, localIP: localIP, timeout: timeout) {
-                            open.append(port)
+                    var confirmed = false
+
+                    // 先探测 10930 并做 PXC 握手；这一步就决定了它是不是车机。
+                    if self.probePXC(ip: ip, localIP: localIP, timeout: connectTimeout) {
+                        confirmed = true
+                        open.append(10930)
+                        // 车机一般同时开着媒体与视频端口，补测一下方便确认。
+                        for port in [UInt16(10922), 10921, 10920] {
+                            if self.canConnect(ip: ip, port: port, localIP: localIP, timeout: connectTimeout) {
+                                open.append(port)
+                            }
                         }
-                        if self.isCancelled { break }
+                    } else if self.canConnect(ip: ip, port: 10930, localIP: localIP, timeout: connectTimeout) {
+                        // 10930 开着但不回探针：可能是别的服务，先记下来但不标记为车机。
+                        open.append(10930)
                     }
 
                     if !open.isEmpty {
-                        let entry = Hit(ip: ip, ports: open)
+                        let entry = Hit(ip: ip, ports: open, pxcConfirmed: confirmed)
                         resultLock.lock(); found.append(entry); resultLock.unlock()
                         DispatchQueue.main.async { hit(entry) }
                     }
@@ -86,13 +93,30 @@ final class DashboardScanner {
 
             group.wait()
             resultLock.lock()
-            let snapshot = found.sorted { $0.ip.compare($1.ip, options: .numeric) == .orderedAscending }
+            let snapshot = found.sorted {
+                if $0.pxcConfirmed != $1.pxcConfirmed { return $0.pxcConfirmed }
+                return $0.ip.compare($1.ip, options: .numeric) == .orderedAscending
+            }
             resultLock.unlock()
             DispatchQueue.main.async { completion(snapshot) }
         }
     }
 
-    /// 尝试建立一次 TCP 连接（不做应用层握手）。
+    /// 连 10930，发 `0x70000010`，看是否收到 `0x70000011`。
+    private func probePXC(ip: String, localIP: String, timeout: TimeInterval) -> Bool {
+        guard let socket = try? TailingSocket.connect(localIP: localIP, remoteIP: ip, port: 10930, timeout: timeout) else {
+            return false
+        }
+        defer { socket.close() }
+        guard let frame = try? TailingProtocol.control(0x70000010) else { return false }
+        guard (try? socket.write(frame, timeout: 0.6)) != nil else { return false }
+        // 控制帧头 16 字节：command(4) size(4) xor(4) identifier(4)，小端。
+        guard let head = try? socket.readExactly(16, timeout: 0.9, waitForFirstByte: true), head.count == 16 else {
+            return false
+        }
+        return head.uint32LE(0) == 0x70000011
+    }
+
     private func canConnect(ip: String, port: UInt16, localIP: String, timeout: TimeInterval) -> Bool {
         do {
             let socket = try TailingSocket.connect(localIP: localIP, remoteIP: ip, port: port, timeout: timeout)

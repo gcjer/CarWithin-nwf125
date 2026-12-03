@@ -124,10 +124,14 @@ final class ScannerViewController: UIViewController {
                          self.tableView.reloadData()
                          self.scanButton.setTitle(CWL("开始扫描"), for: .normal)
                          self.progressBar.setProgress(1, animated: true)
+                         let confirmed = all.filter { $0.pxcConfirmed }
                          if all.isEmpty {
                              self.statusLabel.text = CWL("没有发现。确认车机已开机、iPhone 连的是车机 Wi-Fi，并且车机上的投屏页面已打开。")
+                         } else if confirmed.isEmpty {
+                             self.statusLabel.text = CWL("发现 {1} 台设备，但都没有回应 PXC 探针。车机可能没在投屏等待状态，或协议与本分支不同。", ["\(all.count)"])
                          } else {
-                             self.statusLabel.text = CWL("扫描完成，发现 {1} 台设备。点一项可复制 IP。", ["\(all.count)"])
+                             self.statusLabel.text = CWL("扫描完成：{1} 台车机（PXC 已确认），共 {2} 台设备。点一项可复制 IP。",
+                                                         ["\(confirmed.count)", "\(all.count)"])
                          }
                      })
     }
@@ -145,8 +149,10 @@ extension ScannerViewController: UITableViewDataSource, UITableViewDelegate {
         let entry = hits[indexPath.row]
         var config = cell.defaultContentConfiguration()
         config.text = entry.ip
-        config.secondaryText = CWL("端口 {1}", [entry.summary])
-        config.image = UIImage(systemName: entry.looksLikeDashboard ? "motorcycle.fill" : "network")
+        config.secondaryText = entry.pxcConfirmed
+            ? CWL("车机（PXC 已确认）· 端口 {1}", [entry.summary])
+            : CWL("端口开放，未回应 PXC 探针 · {1}", [entry.summary])
+        config.image = UIImage(systemName: entry.pxcConfirmed ? "motorcycle.fill" : "network")
         cell.contentConfiguration = config
         cell.accessoryType = .disclosureIndicator
         return cell
