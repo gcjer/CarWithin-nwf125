@@ -80,6 +80,7 @@ final class MediaTiming {
     private var offset: Double = 0
     private var hasClockMapping = false
     private var lastRoundTrip: Double?
+    private var receivedResponses = 0
     var onLog: ((String) -> Void)?
     private func now() -> Double { 2_208_988_800.0 + ProcessInfo.processInfo.systemUptime + offset }
     func timestamp() -> UInt64 { Self.encode(now()).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) } }
@@ -123,6 +124,7 @@ final class MediaTiming {
                 let t1 = Self.decode(pending), t2 = Self.decode(message.subdata(in: 16..<24)), t3 = Self.decode(message.suffix(8)), t4 = self.now()
                 let rtt = (t4 - t1) - (t3 - t2)
                 let sampleOffset = ((t2 - t1) + (t3 - t4)) / 2
+                self.receivedResponses += 1
                 if rtt >= 0, rtt < 1, sampleOffset.isFinite {
                     self.lastRoundTrip = rtt
                     if !self.hasClockMapping {
@@ -138,7 +140,7 @@ final class MediaTiming {
                         self.onLog?("时钟同步：已建立对端时钟映射，初始偏移=\(String(format: "%.3fms", sampleOffset * 1000))，RTT=\(String(format: "%.1fms", rtt * 1000))")
                     } else if abs(sampleOffset) <= 5 {
                         self.offset += sampleOffset
-                    } else if self.lastRoundTrip != nil {
+                    } else if self.receivedResponses == 1 || self.receivedResponses % 10 == 0 {
                         self.onLog?("时钟同步：忽略映射后的异常偏移 sample=\(String(format: "%.3fms", sampleOffset * 1000))，RTT=\(String(format: "%.1fms", rtt * 1000))")
                     }
                 }
