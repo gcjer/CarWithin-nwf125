@@ -96,6 +96,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     /// 五羊本田：车机尺寸（自动跟随 / 预设 / 自定义），回包与渲染共用这一个值。
     private let wuyangSizeControl = ChoiceMenu(items: CfmotoProfile.wuyangSizeTitles)
     private let wuyangSizeField = UITextField()
+    /// 画面在仪表画布内的垂直落点：0 贴顶 / 1 居中 / 2 贴底。
+    private let verticalAlignmentControl = ChoiceMenu(items: [CWL("贴顶"), CWL("居中"), CWL("贴底")])
 
     /// 解析 "480x624" 这类输入；不合法返回 nil。
     private func parseFrameSize(_ text: String?) -> InstrumentFrameSize? {
@@ -1515,6 +1517,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         config.carLifeAddress = !config.carLifeEnabled || carLifeAddress.isEmpty ? nil : carLifeAddress
     }
     @objc private func toggleSettings() { revealSettings() }
+    @objc private func verticalAlignmentChanged() {
+        UserDefaults.standard.set(verticalAlignmentControl.selectedSegmentIndex, forKey: "videoVerticalAlignment")
+        let titles = [CWL("贴顶"), CWL("居中"), CWL("贴底")]
+        let index = min(2, max(0, verticalAlignmentControl.selectedSegmentIndex))
+        log(CWL("画面位置已设为 {1}，重启投屏后生效", [titles[index]]))
+        statusLabel.text = CWL("画面位置已保存，重启投屏后生效")
+    }
+
     @objc private func iconSizeChanged() {
         saveDisplaySettings()
         let size = ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)]
@@ -2461,6 +2471,9 @@ extension ReceiverViewController {
         driveControl.addTarget(self, action: #selector(driveChanged), for: .valueChanged)
         // 图标大小改完立即保存；CarPlay 的 widthPhysical 只在会话建立时读取，所以需要重启投屏。
         iconSizeControl.addTarget(self, action: #selector(iconSizeChanged), for: .valueChanged)
+        verticalAlignmentControl.selectedSegmentIndex =
+            min(2, max(0, defaults.object(forKey: "videoVerticalAlignment") as? Int ?? 0))
+        verticalAlignmentControl.addTarget(self, action: #selector(verticalAlignmentChanged), for: .valueChanged)
         orientationControl.selectedSegmentIndex = defaults.bool(forKey: "portraitDisplay") ? 1 : 0
         orientationControl.addTarget(self, action: #selector(orientationChanged), for: .valueChanged)
         resolutionControl.selectedSegmentIndex = min(ReceiverConfiguration.resolutions.count - 1, max(0,
@@ -2486,6 +2499,9 @@ extension ReceiverViewController {
                                             wuyangSizeControl, wuyangSizeField,
                                             performanceControl, autoRestartSwitch, showTouchesSwitch, carButtonSwitch]
         displayControls.forEach { $0.addTarget(self, action: #selector(displaySettingChanged), for: .valueChanged) }
+        // UITextField 的 .valueChanged 永远不触发，单独用 editingDidEnd 保存，
+        // 这样填完尺寸离开输入框就落盘，不用等下一次点启动。
+        wuyangSizeField.addTarget(self, action: #selector(displaySettingChanged), for: .editingDidEnd)
         appearanceControl.selectedSegmentIndex = defaults.integer(forKey: "carPlayAppearance")
         appearanceControl.addTarget(self, action: #selector(appearanceChanged), for: .valueChanged)
         passwordField.isSecureTextEntry = true
@@ -2990,6 +3006,7 @@ extension ReceiverViewController {
                         SettingsSection(CWL("车机尺寸"), [
                             .control(CWL("模式"), icon: ("rectangle.expand.vertical", .systemTeal), wuyangSizeControl),
                             .field(CWL("或自定义"), wuyangSizeField, placeholder: "留空则用上面的模式"),
+                            .control(CWL("画面位置"), icon: ("arrow.up.to.line", .systemBlue), verticalAlignmentControl),
                         ]),
                         SettingsSection(footer: CWL("图标越小，仪表上能同时显示的内容越多。"), [
                             .control(CWL("CarPlay 图标大小"), icon: ("square.grid.2x2.fill", .systemPurple), iconSizeControl)

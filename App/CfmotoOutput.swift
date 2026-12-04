@@ -562,9 +562,23 @@ final class CfmotoOutput {
             let source = CIImage(cvPixelBuffer: image)
             let scale = min(CGFloat(width) / source.extent.width, CGFloat(height) / source.extent.height)
             let scaled = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            // 画面在画布内的垂直落点。CoreImage 原点在左下角：
+            //   y = 0      → 贴底
+            //   y = slack  → 贴顶（画面上沿贴住仪表顶部，多余部分全部留在底部，
+            //                用来避开仪表底部的速度栏等元素）
+            //   y = slack/2 → 居中
+            // 默认贴顶：车机尺寸填得比仪表矮时，减少的高度只从底部让出来。
+            let slackY = CGFloat(height) - scaled.extent.height
+            let alignRaw = UserDefaults.standard.object(forKey: "videoVerticalAlignment") as? Int ?? 0
+            let offsetY: CGFloat
+            switch alignRaw {
+            case 2: offsetY = 0          // 贴底
+            case 1: offsetY = slackY / 2 // 居中
+            default: offsetY = slackY    // 贴顶（默认）
+            }
             let positioned = scaled.transformed(by: CGAffineTransform(
                 translationX: (CGFloat(width) - scaled.extent.width) / 2,
-                y: (CGFloat(height) - scaled.extent.height) / 2))
+                y: offsetY))
             let bounds = CGRect(x: 0, y: 0, width: width, height: height)
             compositor.render(positioned.composited(over: CIImage(color: .black)).cropped(to: bounds),
                               to: buffer, bounds: bounds, colorSpace: CGColorSpaceCreateDeviceRGB())
