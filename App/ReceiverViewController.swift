@@ -100,12 +100,21 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     /// 解析 "480x624" 这类输入；不合法返回 nil。
     private func parseFrameSize(_ text: String?) -> InstrumentFrameSize? {
         guard let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
-        let parts = raw.lowercased().replacingOccurrences(of: "×", with: "x").split(separator: "x")
-        guard parts.count == 2,
-              let w = Int(parts[0].trimmingCharacters(in: .whitespaces)),
-              let h = Int(parts[1].trimmingCharacters(in: .whitespaces)),
-              w >= 64, h >= 64, w % 2 == 0, h % 2 == 0 else { return nil }
-        return InstrumentFrameSize(width: w, height: h)
+        // 分隔符放宽：x / × / Ｘ / * / ＊ / 逗号 / ， 都接受。
+        let normalized = raw.lowercased()
+            .replacingOccurrences(of: "×", with: "x")
+            .replacingOccurrences(of: "Ｘ", with: "x")
+            .replacingOccurrences(of: "*", with: "x")
+            .replacingOccurrences(of: "＊", with: "x")
+            .replacingOccurrences(of: ",", with: "x")
+            .replacingOccurrences(of: "，", with: "x")
+        let parts = normalized.split(separator: "x").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]) else { return nil }
+        // 只保留一个极宽的安全范围；宽高各向下取偶数（H.264 4:2:0 的硬性要求），
+        // 填奇数时自动修正而不是直接拒绝，避免用户以为设置没生效。
+        let clampedW = min(4096, max(64, w)) & ~1
+        let clampedH = min(4096, max(64, h)) & ~1
+        return InstrumentFrameSize(width: clampedW, height: clampedH)
     }
 
     /// 探测仪表上报的媒体尺寸：发一次探针，等仪表回连 10921 并下发 configCapture(16)，
@@ -321,10 +330,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             let options = CfmotoProfile.wuyangSizeOptions
             let index = min(options.count - 1, max(0, wuyangSizeControl.selectedSegmentIndex))
             if let chosen = manual ?? options[index] {
-                // 预设/自定义只决定 CarPlay 渲染尺寸，回包永远跟随仪表上报。
-                // 之前把 chosen 当作 sizeCap 上限，会逐维截断回包（例如仪表要 480×638、
-                // 用户填 816×480 → 回 480×480），导致画面变形甚至仪表不接受。
-                return CfmotoProfile.honda(cap: chosen, render: chosen)
+                // 自定义/预设只决定 CarPlay 渲染尺寸，回包尺寸始终跟随仪表上报。
+                // 仪表画布不变，画面按 chosen 渲染后贴顶落在画布上，底部留出空白，
+                // 用来避开仪表底部的速度栏；若把 chosen 也当作回包上限，仪表会改成
+                // 居中等比缩放，变成上下两条黑边（1.1.5 起的错误行为，此处恢复）。
+                return CfmotoProfile.honda(cap: nil, render: chosen)
             }
             // 自动：回包跟随仪表上报；渲染用上次学到的尺寸，没有则按 480×624。
             let render = CfmotoOutput.learnedSize() ?? InstrumentFrameSize(width: 480, height: 624)
@@ -2912,9 +2922,6 @@ extension ReceiverViewController {
                     }) { [unowned self] in self.soundPage() },
                     .control(CWL("驾驶位"), icon: ("steeringwheel", .systemTeal), driveControl),
                     .page(CWL("车辆"), icon: ("car.fill", .systemTeal)) { [unowned self] in self.vehiclePage() }
-                ]),
-                SettingsSection("电池", [
-                    .page("电池与 BMS", icon: ("battery.100", .systemGreen)) { [unowned self] in self.antBMS.settingsPage() }
                 ]),
                 SettingsSection(CWL("后台与画中画"), footer: CWL("锁屏前，请在 iPhone「设置 › 通用 › CarPlay › CarWithin」中打开「锁定时允许 CarPlay」。后台运行会增加耗电。画中画仅显示实时画面。离开 App 时自动开启需打开 iPhone「设置 › 通用 › 画中画」中的自动选项。"), [
                     .control(CWL("锁屏与后台继续运行"), icon: ("lock.fill", .systemPurple), keepAliveSwitch),

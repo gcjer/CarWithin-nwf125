@@ -154,7 +154,7 @@ struct ReceiverConfiguration {
         }
         // Fixed presets or a size that follows the head unit: even, within 320…3840 per side and
         // at most 4K in area; the requested CarPlay frame rate is 30–60 in steps of 5.
-        guard (320...3840).contains(width), (320...3840).contains(height), width % 2 == 0, height % 2 == 0,
+        guard (64...4096).contains(width), (64...4096).contains(height), width % 2 == 0, height % 2 == 0,
               width * height <= 3840 * 2160,
               (30...60).contains(maxFPS), maxFPS % 5 == 0, (60...400).contains(widthPhysicalMM) else {
             throw ConfigurationError(CWL("请选择受支持的分辨率和帧率。"))
