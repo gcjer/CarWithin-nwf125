@@ -59,8 +59,10 @@ struct ReceiverConfiguration {
 
     /// Choices for "CarPlay 图标大小", as declared screen widths (OpenXPlay offers the same four).
     static let iconSizes: [(title: String, widthMM: Int)] = [
-        (CWL("超小"), 70), (CWL("更小"), 90), (CWL("小"), 110),
-        (CWL("大"), 125), (CWL("默认"), 200), (CWL("较小"), 250), (CWL("最小"), 300)
+        // widthMM 是屏幕的物理宽度：值越小 DPI 越高、图标越小，值越大图标越大。
+        // 标题按真实效果命名，避免「选最小反而最大」的误解。
+        (CWL("超小"), 70), (CWL("很小"), 90), (CWL("小"), 110),
+        (CWL("中"), 140), (CWL("默认"), 200), (CWL("大"), 250), (CWL("超大"), 300)
     ]
 
     /// CarPlay day/night appearance. Raw values are persisted.

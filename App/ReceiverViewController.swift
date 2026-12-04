@@ -1440,6 +1440,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         config.width = plan.width; config.height = plan.height
         config.maxFPS = plan.fps; config.videoCodec = plan.codec
         config.widthPhysicalMM = plan.iconWidthMM
+        log(CWL("CarPlay 物理宽度 {1} mm（图标档位：{2}）", ["\(plan.iconWidthMM)", ReceiverConfiguration.iconSizes[max(0, iconSizeControl.selectedSegmentIndex)].title]))
         config.browserPerformance = selectedPerformance
         config.showTouches = showTouchesSwitch.isOn
         if carButtonSwitch.isOn {
