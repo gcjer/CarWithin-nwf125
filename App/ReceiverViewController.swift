@@ -314,7 +314,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         case .cfmoto5: return .fiveInch
         case .cfmoto62: return .sixInch
         case .honda:
+            // 输入框里的值优先；若输入框为空（例如设置页被重建、或键盘未提交），
+            // 回退到已保存的自定义值，避免「第一次自定义生效、第二次被车机上报尺寸覆盖」。
             let manual = parseFrameSize(wuyangSizeField.text)
+                ?? parseFrameSize(UserDefaults.standard.string(forKey: "wuyangSizeCustom"))
             let options = CfmotoProfile.wuyangSizeOptions
             let index = min(options.count - 1, max(0, wuyangSizeControl.selectedSegmentIndex))
             if let chosen = manual ?? options[index] {
