@@ -63,9 +63,11 @@ final class SameDeviceProbe {
         stage(CWL("CarPlay 控制连接已建立，正在协商会话"))
     }
     private func requestSession(_ configuration: ReceiverConfiguration) throws {
-        let wifi = try AccessoryMessages.WiFi(ssid: configuration.ssid, password: configuration.password, channel: configuration.wifiChannel)
+        // iPhone 本来就连着目标网络（车机 Wi-Fi 或家用 Wi-Fi），StartSession 里再指定
+        // SSID/密码/信道会让 iOS 尝试按这份信息重连，密码为空或不符时直接放弃 CarPlay 会话，
+        // 表现就是 0x4301 发出去了却没人来连 7000。这里只给地址、端口和 deviceID。
         try send(AccessoryMessages.startSession(address: configuration.address, port: configuration.port,
-            deviceID: configuration.deviceID, wifi: wifi))
+            deviceID: configuration.deviceID, wifi: nil))
     }
     private func stage(_ message: String) { onLog?(message); onStage?(message) }
     private func finish(_ message: String) { onLog?(message); stop(); onFinished?(message) }
